@@ -39,3 +39,14 @@ Adres Workera wpisz w stałej `API_URL` w `app.js`.
 python3 -m http.server 8000
 # http://localhost:8000
 ```
+
+## Widżet na ekran początkowy iPhone’a
+
+iOS nie pozwala aplikacjom PWA dodawać widżetów, dlatego widżet działa przez darmową aplikację [Scriptable](https://apps.apple.com/app/scriptable/id1405459188).
+
+1. Zainstaluj Scriptable z App Store.
+2. W Scriptable stwórz nowy skrypt (+), nazwij go `Plan PJATK` i wklej zawartość [`widget/plan-pjatk.js`](widget/plan-pjatk.js).
+3. Uruchom skrypt raz w aplikacji i podaj login i hasło. Zapisują się w pęku kluczy iPhone’a.
+4. Na ekranie początkowym przytrzymaj palec → Edytuj → Dodaj widżet → Scriptable → wybierz rozmiar → stuknij widżet → Script: `Plan PJATK`.
+
+Widżet pokazuje najbliższe zajęcia (mały), dwie następne (średni) lub sześć (duży), a także działa na ekranie blokady. Odświeża się co około 30 minut i tuż po rozpoczęciu zajęć. Stuknięcie otwiera aplikację.
