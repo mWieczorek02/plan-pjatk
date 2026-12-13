@@ -3,7 +3,7 @@
 const STORE_KEY = 'pjatk.events.v1';
 const META_KEY = 'pjatk.meta.v1';
 const AUTH_KEY = 'pjatk.auth.v1';
-const API_URL = 'https://plan-pjatk.workers.dev';
+const API_URL = 'https://plan-pjatk.mwieczorek02.workers.dev';
 const REFRESH_AFTER = 30 * 60e3;
 const TZ = 'Europe/Warsaw';
 
