@@ -1,0 +1,359 @@
+'use strict';
+
+/* ===================== Stan i przechowywanie ===================== */
+const STORE_KEY = 'pjatk.events.v1';
+const META_KEY = 'pjatk.meta.v1';
+const SYNC_KEY = 'pjatk.sync.v1';
+const TZ = 'Europe/Warsaw';
+
+const load = (k, def) => { try { return JSON.parse(localStorage.getItem(k)) ?? def; } catch { return def; } };
+const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+let events = load(STORE_KEY, []).map(e => ({ ...e, start: new Date(e.start), end: new Date(e.end) }));
+let meta = load(META_KEY, {});
+let selected = startOfDay(new Date());
+
+/* ===================== Daty ===================== */
+function startOfDay(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+function startOfWeek(d) { const x = startOfDay(d); const wd = (x.getDay() + 6) % 7; return addDays(x, -wd); }
+function sameDay(a, b) { return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
+const dayKey = d => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+const fmtTime = d => d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+
+/** Przesunięcie strefy Europe/Warsaw (w minutach) dla danej chwili. */
+function tzOffset(date, tz = TZ) {
+  const p = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(date).reduce((a, x) => (a[x.type] = x.value, a), {});
+  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+  return Math.round((asUtc - date.getTime()) / 60000);
+}
+/** Czas "ścienny" w strefie tz → Date. */
+function zonedToDate(y, mo, d, h, mi, s, tz = TZ) {
+  const guess = Date.UTC(y, mo - 1, d, h, mi, s);
+  let off = tzOffset(new Date(guess), tz);
+  let ts = guess - off * 60000;
+  const off2 = tzOffset(new Date(ts), tz);
+  if (off2 !== off) ts = guess - off2 * 60000;
+  return new Date(ts);
+}
+/**
+ * Eksport PJATK ma błędne przesunięcie w dni zmiany czasu (DST).
+ * Ta sama poprawka co w bibixx/pjatk-ical-sync: różnica offsetu dnia poprzedniego i bieżącego.
+ */
+function dstFix(date) {
+  const noon = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 12));
+  const prev = new Date(noon.getTime() - 86400000);
+  return tzOffset(prev) - tzOffset(noon);
+}
+
+/* ===================== Parser iCalendar ===================== */
+function unescapeIcs(v) { return v.replace(/\\n/gi, '\n').replace(/\\([,;\\])/g, '$1'); }
+
+function parseIcsDate(value, params) {
+  const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/.exec(value.trim());
+  if (!m) { const d = new Date(value); return isNaN(d) ? null : { date: d, utc: false }; }
+  const [, y, mo, d, h = '0', mi = '0', s = '0', z] = m;
+  if (z) return { date: new Date(Date.UTC(+y, +mo - 1, +d, +h, +mi, +s)), utc: true };
+  let tz = TZ;
+  if (params.TZID) {
+    const cand = params.TZID.replace(/^"|"$/g, '');
+    try { new Intl.DateTimeFormat('en', { timeZone: cand }); tz = cand; } catch { /* np. nazwy Windows: zostaw Warszawę */ }
+  }
+  return { date: zonedToDate(+y, +mo, +d, +h, +mi, +s, tz), utc: false };
+}
+
+function parseIcs(text) {
+  const lines = text.replace(/\r\n?/g, '\n').replace(/\n[ \t]/g, '').split('\n');
+  const out = [];
+  let cur = null;
+  for (const line of lines) {
+    if (line === 'BEGIN:VEVENT') { cur = {}; continue; }
+    if (line === 'END:VEVENT') { if (cur) out.push(cur); cur = null; continue; }
+    if (!cur) continue;
+    const idx = line.indexOf(':');
+    if (idx < 0) continue;
+    const [name, ...paramParts] = line.slice(0, idx).split(';');
+    const params = Object.fromEntries(paramParts.map(p => { const i = p.indexOf('='); return [p.slice(0, i).toUpperCase(), p.slice(i + 1)]; }));
+    const value = line.slice(idx + 1);
+    const key = name.toUpperCase();
+    if (key === 'DTSTART' || key === 'DTEND') cur[key] = parseIcsDate(value, params);
+    else cur[key] = unescapeIcs(value);
+  }
+  return out.filter(e => e.DTSTART).map(toEvent);
+}
+
+const KINDS = [
+  { re: /egzamin|zaliczenie|kolokwium|poprawk/i, label: 'Egzamin', color: 'var(--red)' },
+  { re: /wyk[łl]ad/i, label: 'Wykład', color: 'var(--tint)' },
+  { re: /[ćc]wiczeni|cw\b|ćw\b/i, label: 'Ćwiczenia', color: 'var(--green)' },
+  { re: /lektorat|j[eę]zyk/i, label: 'Lektorat', color: 'var(--orange)' },
+  { re: /laboratori|lab\b/i, label: 'Laboratorium', color: 'var(--teal)' },
+  { re: /seminari|projekt|proseminari/i, label: 'Seminarium', color: 'var(--purple)' },
+  { re: /internet|online|e-?learning/i, label: 'Online', color: 'var(--indigo)' },
+];
+
+/** "WSI wykład s. A/1" albo "Egzamin Nazwa przedmiotu  Prowadzący s.B/217 egzamin s. B/217" */
+function parseSummary(summary = '', location = '') {
+  const s = summary.replace(/\s+/g, ' ').trim();
+  let title = s, kindText = '', room = location.trim();
+  const roomMatch = /^(.*)\bs\.\s*(\S.*?)\s*$/.exec(s);
+  if (/^egzamin\b/i.test(s)) {
+    kindText = 'egzamin';
+    title = s.replace(/^egzamin\s*/i, '').split(/\s+s\.\s*/)[0].trim();
+    if (!room && roomMatch) room = roomMatch[2];
+  } else {
+    const m = /^(.+?)\s+(\S+)\s+s\.\s*(.+)$/.exec(s);
+    if (m) { title = m[1]; kindText = m[2]; if (!room) room = m[3]; }
+    else if (roomMatch) { title = roomMatch[1].trim(); if (!room) room = roomMatch[2]; }
+  }
+  const kind = KINDS.find(k => k.re.test(kindText)) || KINDS.find(k => k.re.test(s));
+  return { title: title || s || 'Zajęcia', room, kind: kind ? kind.label : (kindText || ''), color: kind ? kind.color : 'var(--teal)' };
+}
+
+function toEvent(raw) {
+  let start = raw.DTSTART.date;
+  let end = raw.DTEND ? raw.DTEND.date : new Date(start.getTime() + 90 * 60000);
+  if (raw.DTSTART.utc) {
+    const fix = dstFix(start);
+    if (fix) { start = new Date(start.getTime() + fix * 60000); end = new Date(end.getTime() + fix * 60000); }
+  }
+  const p = parseSummary(raw.SUMMARY, raw.LOCATION || '');
+  return {
+    id: raw.UID || `${start.getTime()}|${raw.SUMMARY}`,
+    start, end,
+    title: p.title, room: p.room, kind: p.kind, color: p.color,
+    summary: raw.SUMMARY || '', description: raw.DESCRIPTION || '',
+  };
+}
+
+/** Łączenie: nowe wydarzenia zastępują stare w zakresie dat importu. */
+function mergeEvents(incoming, source) {
+  if (!incoming.length) return 0;
+  const min = Math.min(...incoming.map(e => startOfDay(e.start).getTime()));
+  const max = Math.max(...incoming.map(e => addDays(startOfDay(e.end), 1).getTime()));
+  events = events.filter(e => e.start.getTime() < min || e.start.getTime() >= max).concat(incoming);
+  events.sort((a, b) => a.start - b.start);
+  save(STORE_KEY, events);
+  meta = { ...meta, updated: Date.now(), source };
+  save(META_KEY, meta);
+  return incoming.length;
+}
+
+/* ===================== Render ===================== */
+const $ = s => document.querySelector(s);
+const el = (tag, cls, html) => { const n = document.createElement(tag); if (cls) n.className = cls; if (html != null) n.innerHTML = html; return n; };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function eventsByDay() {
+  const map = new Map();
+  for (const e of events) { const k = dayKey(e.start); (map.get(k) || map.set(k, []).get(k)).push(e); }
+  return map;
+}
+
+function render() {
+  const byDay = eventsByDay();
+  const today = startOfDay(new Date());
+  const ws = startOfWeek(selected);
+
+  $('#navTitle').textContent = selected.toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' });
+  $('#todayBtn').style.visibility = sameDay(selected, today) ? 'hidden' : 'visible';
+
+  const wd = $('#weekDays'); wd.innerHTML = '';
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(ws, i);
+    const b = el('button', 'wd' + (sameDay(d, today) ? ' today' : '') + (sameDay(d, selected) ? ' selected' : ''));
+    b.type = 'button';
+    b.setAttribute('aria-label', d.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' }));
+    const has = byDay.has(dayKey(d));
+    b.innerHTML = `<span class="wd-name">${d.toLocaleDateString('pl-PL', { weekday: 'short' }).replace('.', '').slice(0, 3)}</span><span class="wd-num">${d.getDate()}</span><span class="wd-dot${has ? '' : ' none'}"></span>`;
+    b.onclick = () => { selected = d; render(); };
+    wd.appendChild(b);
+  }
+
+  const title = $('#dayTitle');
+  const rel = sameDay(selected, today) ? 'Dziś' : sameDay(selected, addDays(today, 1)) ? 'Jutro' : sameDay(selected, addDays(today, -1)) ? 'Wczoraj' : null;
+  const dateStr = selected.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' });
+  title.innerHTML = rel ? `${rel}<small>${esc(dateStr)}</small>` : esc(dateStr);
+
+  const list = $('#dayList'); list.innerHTML = '';
+  if (!events.length) { list.appendChild($('#emptyTpl').content.cloneNode(true)); return; }
+
+  const dayEvents = byDay.get(dayKey(selected)) || [];
+  if (!dayEvents.length) {
+    const next = events.find(e => e.start >= addDays(selected, 1));
+    const free = el('div', 'free', `<div class="big">☕️</div><p><b>Brak zajęć</b></p>`);
+    if (next) {
+      const p = el('p'); const a = el('a', null, `Następne: ${esc(next.start.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' }))}`);
+      a.href = '#'; a.onclick = ev => { ev.preventDefault(); selected = startOfDay(next.start); render(); };
+      p.appendChild(a); free.appendChild(p);
+    }
+    list.appendChild(free);
+    return;
+  }
+
+  const now = new Date();
+  dayEvents.forEach((e, i) => {
+    if (i > 0) {
+      const gapMin = Math.round((e.start - dayEvents[i - 1].end) / 60000);
+      if (gapMin >= 15) list.appendChild(el('div', 'gap', `Przerwa ${gapMin >= 60 ? `${Math.floor(gapMin / 60)} h ${gapMin % 60 ? (gapMin % 60) + ' min' : ''}` : gapMin + ' min'}`));
+    }
+    const b = el('button', 'event' + (e.end < now ? ' past' : '') + (e.start <= now && now < e.end ? ' now' : ''));
+    b.type = 'button';
+    b.style.setProperty('--c', e.color);
+    b.innerHTML = `
+      <div class="ev-time"><span class="ev-start">${fmtTime(e.start)}</span><span class="ev-end">${fmtTime(e.end)}</span></div>
+      <div class="ev-bar"></div>
+      <div class="ev-body">
+        <div class="ev-title">${esc(e.title)}</div>
+        <div class="ev-meta">${e.room ? `<span>📍 ${esc(e.room)}</span>` : ''}</div>
+        ${e.kind ? `<span class="ev-tag">${esc(e.kind)}</span>` : ''}
+      </div>`;
+    b.onclick = () => openDetail(e);
+    list.appendChild(b);
+  });
+}
+
+/* ===================== Arkusze ===================== */
+function openSheet(id) {
+  $('#sheetBackdrop').hidden = false; $(id).hidden = false;
+  if (id === '#sheet') fillSettings();
+}
+function closeSheets() { $('#sheetBackdrop').hidden = true; $('#sheet').hidden = true; $('#detail').hidden = true; }
+
+function fillSettings() {
+  $('#statCount').textContent = events.length;
+  $('#statUpdated').textContent = meta.updated ? new Date(meta.updated).toLocaleString('pl-PL', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+  const s = load(SYNC_KEY, {});
+  $('#syncUrl').value = s.url || ''; $('#syncToken').value = s.token || '';
+  $('#syncState').textContent = '';
+}
+
+function openDetail(e) {
+  const dur = Math.round((e.end - e.start) / 60000);
+  $('#detailBody').innerHTML = `
+    <div class="detail-head">
+      ${e.kind ? `<span class="ev-tag" style="--c:${e.color}">${esc(e.kind)}</span>` : ''}
+      <h3>${esc(e.title)}</h3>
+      <p>${esc(e.start.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
+    </div>
+    <div class="group">
+      <div class="row"><span class="row-label">Godziny</span><span class="row-value">${fmtTime(e.start)} – ${fmtTime(e.end)} (${dur} min)</span></div>
+      ${e.room ? `<div class="row"><span class="row-label">Sala</span><span class="row-value">${esc(e.room)}</span></div>` : ''}
+    </div>
+    <div class="group-label">Z planu PJATK</div>
+    <div class="group"><div class="row detail-raw">${esc([e.summary, e.description].filter(Boolean).join('\n\n'))}</div></div>`;
+  openSheet('#detail');
+}
+
+/* ===================== Toast ===================== */
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+/* ===================== Import / synchronizacja ===================== */
+async function importText(text, source) {
+  if (!/BEGIN:VCALENDAR/.test(text)) throw new Error('To nie wygląda na plik iCalendar (.ics).');
+  const parsed = parseIcs(text);
+  if (!parsed.length) throw new Error('Plik nie zawiera żadnych zajęć.');
+  const n = mergeEvents(parsed, source);
+  const upcoming = events.find(e => e.end >= new Date());
+  if (upcoming && !(eventsByDay().get(dayKey(selected)))) selected = startOfDay(upcoming.start);
+  render();
+  return n;
+}
+
+async function syncNow({ silent = false } = {}) {
+  const s = load(SYNC_KEY, {});
+  if (!s.url) { if (!silent) toast('Najpierw podaj adres serwera.'); return; }
+  const state = $('#syncState'); if (state) state.textContent = '…';
+  try {
+    const res = await fetch(s.url, { headers: s.token ? { Authorization: `Bearer ${s.token}` } : {}, cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status === 401 ? 'Zły klucz dostępu.' : `Serwer zwrócił ${res.status}.`);
+    const n = await importText(await res.text(), 'sync');
+    meta = { ...meta, lastSync: Date.now() }; save(META_KEY, meta);
+    if (state) state.textContent = '✓';
+    if (!silent) toast(`Zsynchronizowano ${n} zajęć`);
+    fillSettings();
+  } catch (err) {
+    if (state) state.textContent = '⚠︎';
+    if (!silent) toast(err.message || 'Synchronizacja nie powiodła się.');
+  }
+}
+
+/* ===================== Zdarzenia UI ===================== */
+document.addEventListener('click', ev => {
+  const a = ev.target.closest('[data-action]');
+  if (!a) return;
+  if (a.dataset.action === 'import') $('#fileInput').click();
+  if (a.dataset.action === 'settings') openSheet('#sheet');
+});
+
+$('#fileInput').addEventListener('change', async ev => {
+  const f = ev.target.files[0]; ev.target.value = '';
+  if (!f) return;
+  try { const n = await importText(await f.text(), 'file'); closeSheets(); toast(`Wczytano ${n} zajęć`); }
+  catch (err) { toast(err.message); }
+});
+
+$('#todayBtn').onclick = () => { selected = startOfDay(new Date()); render(); };
+$('#prevWeek').onclick = () => { selected = addDays(selected, -7); render(); };
+$('#nextWeek').onclick = () => { selected = addDays(selected, 7); render(); };
+$('#settingsBtn').onclick = () => openSheet('#sheet');
+$('#sheetDone').onclick = closeSheets;
+$('#detailDone').onclick = closeSheets;
+$('#sheetBackdrop').onclick = closeSheets;
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape') closeSheets();
+  if (!$('#sheet').hidden || !$('#detail').hidden) return;
+  if (ev.key === 'ArrowLeft') { selected = addDays(selected, -1); render(); }
+  if (ev.key === 'ArrowRight') { selected = addDays(selected, 1); render(); }
+});
+
+const persistSync = () => save(SYNC_KEY, { url: $('#syncUrl').value.trim(), token: $('#syncToken').value.trim() });
+$('#syncUrl').addEventListener('change', persistSync);
+$('#syncToken').addEventListener('change', persistSync);
+$('#syncNow').onclick = () => { persistSync(); syncNow(); };
+$('#clearData').onclick = () => {
+  if (!confirm('Usunąć zapisany plan z tego urządzenia?')) return;
+  events = []; meta = {}; save(STORE_KEY, events); save(META_KEY, meta); closeSheets(); render();
+};
+
+// Przesuwanie palcem: tydzień (pasek) lub dzień (lista)
+function swipe(node, onLeft, onRight) {
+  let x0 = null, y0 = null;
+  node.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  node.addEventListener('touchend', e => {
+    if (x0 == null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    x0 = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) (dx < 0 ? onLeft : onRight)();
+  }, { passive: true });
+}
+swipe($('#week'), () => { selected = addDays(selected, 7); render(); }, () => { selected = addDays(selected, -7); render(); });
+swipe($('#main'), () => { selected = addDays(selected, 1); render(); }, () => { selected = addDays(selected, -1); render(); });
+
+// Odśwież przy powrocie do aplikacji (np. nowy dzień) i auto-sync co 6 h
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  render();
+  const s = load(SYNC_KEY, {});
+  if (s.url && (!meta.lastSync || Date.now() - meta.lastSync > 6 * 3600e3)) syncNow({ silent: true });
+});
+
+/* ===================== Start ===================== */
+render();
+{
+  const s = load(SYNC_KEY, {});
+  if (s.url && (!meta.lastSync || Date.now() - meta.lastSync > 6 * 3600e3)) syncNow({ silent: true });
+}
+setInterval(render, 60000);
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+
+// Eksport dla testów
+if (typeof window !== 'undefined') window.__pjatk = { parseIcs, parseSummary, dstFix, zonedToDate };

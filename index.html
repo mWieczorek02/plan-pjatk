@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Plan PJATK</title>
+  <meta name="description" content="Twój plan zajęć PJATK jako prosty kalendarz.">
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Plan PJATK">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-bar">
+      <button class="nav-btn" id="todayBtn" type="button">Dziś</button>
+      <div class="nav-title" id="navTitle"></div>
+      <button class="nav-btn icon" id="settingsBtn" type="button" aria-label="Ustawienia">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm7.43-2.53a7.8 7.8 0 0 0 0-1.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.4 7.4 0 0 0-1.68-.97l-.36-2.54A.5.5 0 0 0 14.14 2h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.6.24-1.16.57-1.68.97l-2.39-.96a.5.5 0 0 0-.6.22L2.85 8.51a.5.5 0 0 0 .12.64L5 10.73a7.8 7.8 0 0 0 0 1.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.52.4 1.08.73 1.68.97l.36 2.54c.05.24.25.42.5.42h3.84c.25 0 .45-.18.5-.42l.36-2.54c.6-.24 1.16-.57 1.68-.97l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58Z"/></svg>
+      </button>
+    </div>
+    <div class="week" id="week">
+      <button class="week-arrow" id="prevWeek" type="button" aria-label="Poprzedni tydzień">‹</button>
+      <div class="week-days" id="weekDays"></div>
+      <button class="week-arrow" id="nextWeek" type="button" aria-label="Następny tydzień">›</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <h1 class="large-title" id="dayTitle"></h1>
+    <div id="dayList" class="day-list"></div>
+  </main>
+
+  <!-- Pusty stan / onboarding -->
+  <template id="emptyTpl">
+    <section class="onboarding">
+      <img class="ob-icon" src="icons/icon-192.png" alt="" width="72" height="72">
+      <h2>Witaj w Planie PJATK</h2>
+      <p>Wczytaj swój plan zajęć, żeby zobaczyć go tutaj.</p>
+      <ol class="steps">
+        <li>Otwórz <a href="https://planzajec.pjwstk.edu.pl/TwojPlan.aspx" target="_blank" rel="noopener">Twój plan</a> i zaloguj się.</li>
+        <li>Na dole strony wybierz zakres (np. „Aktualny semestr”) i kliknij <b>Eksportuj do iCalendar</b>.</li>
+        <li>Wróć tutaj i wybierz pobrany plik <code>.ics</code>.</li>
+      </ol>
+      <button class="btn-filled" type="button" data-action="import">Wybierz plik .ics</button>
+      <button class="btn-plain" type="button" data-action="settings">Mam własny serwer synchronizacji</button>
+    </section>
+  </template>
+
+  <!-- Ustawienia (arkusz) -->
+  <div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
+  <section class="sheet" id="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="sheetTitle">
+    <div class="sheet-grabber"></div>
+    <div class="sheet-header">
+      <span></span>
+      <h2 id="sheetTitle">Ustawienia</h2>
+      <button class="nav-btn bold" id="sheetDone" type="button">Gotowe</button>
+    </div>
+    <div class="sheet-body">
+      <div class="group-label">Plan zajęć</div>
+      <div class="group">
+        <button class="row" type="button" data-action="import"><span class="row-label tint">Wczytaj plik .ics</span><span class="chev">›</span></button>
+        <a class="row" href="https://planzajec.pjwstk.edu.pl/TwojPlan.aspx" target="_blank" rel="noopener"><span class="row-label tint">Otwórz Twój plan na PJATK</span><span class="chev">↗</span></a>
+        <div class="row"><span class="row-label">Zajęć w pamięci</span><span class="row-value" id="statCount">0</span></div>
+        <div class="row"><span class="row-label">Ostatnia aktualizacja</span><span class="row-value" id="statUpdated">—</span></div>
+      </div>
+
+      <div class="group-label">Automatyczna synchronizacja</div>
+      <div class="group">
+        <label class="row input-row"><span class="row-label">Adres</span><input id="syncUrl" type="url" inputmode="url" placeholder="https://…workers.dev" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <label class="row input-row"><span class="row-label">Klucz</span><input id="syncToken" type="password" placeholder="ACCESS_TOKEN" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <button class="row" type="button" id="syncNow"><span class="row-label tint">Synchronizuj teraz</span><span class="row-value" id="syncState"></span></button>
+      </div>
+      <p class="group-footer">Opcjonalne. Wymaga Twojego własnego Cloudflare Workera (instrukcja w README). Login i hasło PJATK są tylko w sekretach Workera, nigdy w tej aplikacji.</p>
+
+      <div class="group">
+        <button class="row" type="button" id="clearData"><span class="row-label destructive">Usuń zapisany plan</span></button>
+      </div>
+      <p class="group-footer">Dane są przechowywane tylko na tym urządzeniu.</p>
+    </div>
+  </section>
+
+  <!-- Szczegóły zajęć -->
+  <section class="sheet" id="detail" hidden aria-modal="true" role="dialog">
+    <div class="sheet-grabber"></div>
+    <div class="sheet-header">
+      <span></span>
+      <h2>Szczegóły</h2>
+      <button class="nav-btn bold" id="detailDone" type="button">Gotowe</button>
+    </div>
+    <div class="sheet-body" id="detailBody"></div>
+  </section>
+
+  <input type="file" id="fileInput" accept=".ics,text/calendar" hidden>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
