@@ -2,7 +2,9 @@
 
 const STORE_KEY = 'pjatk.events.v1';
 const META_KEY = 'pjatk.meta.v1';
-const SYNC_KEY = 'pjatk.sync.v1';
+const AUTH_KEY = 'pjatk.auth.v1';
+const API_URL = 'https://plan-pjatk.workers.dev';
+const REFRESH_AFTER = 30 * 60e3;
 const TZ = 'Europe/Warsaw';
 
 const load = (k, def) => { try { return JSON.parse(localStorage.getItem(k)) ?? def; } catch { return def; } };
@@ -11,6 +13,8 @@ const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 let events = load(STORE_KEY, []).map(e => ({ ...e, start: new Date(e.start), end: new Date(e.end) }));
 let meta = load(META_KEY, {});
 let selected = startOfDay(new Date());
+let showLogin = false;
+let syncing = false;
 
 function startOfDay(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
 function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
@@ -139,6 +143,14 @@ function eventsByDay() {
   return map;
 }
 
+function updatedLine() {
+  const t = meta.lastSync || meta.updated;
+  if (!t) return document.createTextNode('');
+  const min = Math.round((Date.now() - t) / 60000);
+  const ago = min < 1 ? 'przed chwilą' : min < 60 ? `${min} min temu` : min < 1440 ? `${Math.floor(min / 60)} h temu` : new Date(t).toLocaleDateString('pl-PL', { day: 'numeric', month: 'long' });
+  return el('div', 'updated', syncing ? 'Aktualizowanie…' : `Zaktualizowano ${ago}`);
+}
+
 function render() {
   const byDay = eventsByDay();
   const today = startOfDay(new Date());
@@ -165,7 +177,13 @@ function render() {
   title.innerHTML = rel ? `${rel}<small>${esc(dateStr)}</small>` : esc(dateStr);
 
   const list = $('#dayList'); list.innerHTML = '';
-  if (!events.length) { list.appendChild($('#emptyTpl').content.cloneNode(true)); return; }
+  if (!events.length || showLogin) {
+    list.appendChild($('#emptyTpl').content.cloneNode(true));
+    const auth = load(AUTH_KEY, null);
+    if (auth) $('#loginUser').value = auth.login;
+    $('#loginForm').addEventListener('submit', onLogin);
+    return;
+  }
 
   const dayEvents = byDay.get(dayKey(selected)) || [];
   if (!dayEvents.length) {
@@ -177,6 +195,7 @@ function render() {
       p.appendChild(a); free.appendChild(p);
     }
     list.appendChild(free);
+    list.appendChild(updatedLine());
     return;
   }
 
@@ -200,6 +219,7 @@ function render() {
     b.onclick = () => openDetail(e);
     list.appendChild(b);
   });
+  list.appendChild(updatedLine());
 }
 
 function openSheet(id) {
@@ -211,9 +231,11 @@ function closeSheets() { $('#sheetBackdrop').hidden = true; $('#sheet').hidden =
 function fillSettings() {
   $('#statCount').textContent = events.length;
   $('#statUpdated').textContent = meta.updated ? new Date(meta.updated).toLocaleString('pl-PL', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
-  const s = load(SYNC_KEY, {});
-  $('#syncUrl').value = s.url || ''; $('#syncToken').value = s.token || '';
-  $('#syncState').textContent = '';
+  const auth = load(AUTH_KEY, null);
+  $('#accountIn').hidden = !auth;
+  $('#accountOut').hidden = !!auth;
+  if (auth) $('#accountName').textContent = auth.login;
+  $('#syncState').textContent = syncing ? 'Pobieranie…' : '';
 }
 
 function openDetail(e) {
@@ -250,29 +272,73 @@ async function importText(text, source) {
   return n;
 }
 
-async function syncNow({ silent = false } = {}) {
-  const s = load(SYNC_KEY, {});
-  if (!s.url) { if (!silent) toast('Najpierw podaj adres serwera.'); return; }
-  const state = $('#syncState'); if (state) state.textContent = '…';
+async function fetchPlan(login, password) {
+  let res;
   try {
-    const res = await fetch(s.url, { headers: s.token ? { Authorization: `Bearer ${s.token}` } : {}, cache: 'no-store' });
-    if (!res.ok) throw new Error(res.status === 401 ? 'Zły klucz dostępu.' : `Serwer zwrócił ${res.status}.`);
-    const n = await importText(await res.text(), 'sync');
-    meta = { ...meta, lastSync: Date.now() }; save(META_KEY, meta);
-    if (state) state.textContent = '✓';
-    if (!silent) toast(`Zsynchronizowano ${n} zajęć`);
-    fillSettings();
-  } catch (err) {
-    if (state) state.textContent = '⚠︎';
-    if (!silent) toast(err.message || 'Synchronizacja nie powiodła się.');
+    res = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login, password }),
+      cache: 'no-store',
+    });
+  } catch {
+    throw new Error('Brak połączenia z serwerem.');
   }
+  const text = await res.text();
+  if (res.status === 401) { const e = new Error('Nieprawidłowy login lub hasło.'); e.auth = true; throw e; }
+  if (!res.ok) throw new Error(text || `Serwer zwrócił ${res.status}.`);
+  return text;
+}
+
+async function syncNow({ silent = false } = {}) {
+  const auth = load(AUTH_KEY, null);
+  if (!auth || syncing) return;
+  syncing = true;
+  render();
+  if (!$('#sheet').hidden) fillSettings();
+  try {
+    const n = await importText(await fetchPlan(auth.login, auth.password), 'sync');
+    meta = { ...meta, lastSync: Date.now() }; save(META_KEY, meta);
+    if (!silent) toast(`Zaktualizowano: ${n} zajęć`);
+  } catch (err) {
+    if (err.auth) { localStorage.removeItem(AUTH_KEY); showLogin = true; render(); }
+    if (!silent || err.auth) toast(err.message);
+  } finally {
+    syncing = false;
+    render();
+    if (!$('#sheet').hidden) fillSettings();
+  }
+}
+
+async function onLogin(ev) {
+  ev.preventDefault();
+  const login = $('#loginUser').value.trim();
+  const password = $('#loginPass').value;
+  if (!login || !password) return;
+  const btn = $('#loginBtn');
+  btn.disabled = true; btn.textContent = 'Logowanie…';
+  try {
+    const text = await fetchPlan(login, password);
+    save(AUTH_KEY, { login, password });
+    showLogin = false;
+    const n = await importText(text, 'sync');
+    meta = { ...meta, lastSync: Date.now() }; save(META_KEY, meta);
+    toast(`Wczytano ${n} zajęć`);
+  } catch (err) {
+    toast(err.message);
+    btn.disabled = false; btn.textContent = 'Zaloguj';
+  }
+}
+
+function autoRefresh() {
+  if (load(AUTH_KEY, null) && (!meta.lastSync || Date.now() - meta.lastSync > REFRESH_AFTER)) syncNow({ silent: true });
 }
 
 document.addEventListener('click', ev => {
   const a = ev.target.closest('[data-action]');
   if (!a) return;
   if (a.dataset.action === 'import') $('#fileInput').click();
-  if (a.dataset.action === 'settings') openSheet('#sheet');
+  if (a.dataset.action === 'login') { closeSheets(); showLogin = true; render(); }
 });
 
 $('#fileInput').addEventListener('change', async ev => {
@@ -291,15 +357,18 @@ $('#detailDone').onclick = closeSheets;
 $('#sheetBackdrop').onclick = closeSheets;
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape') closeSheets();
+  if (ev.target.matches?.('input')) return;
   if (!$('#sheet').hidden || !$('#detail').hidden) return;
   if (ev.key === 'ArrowLeft') { selected = addDays(selected, -1); render(); }
   if (ev.key === 'ArrowRight') { selected = addDays(selected, 1); render(); }
 });
 
-const persistSync = () => save(SYNC_KEY, { url: $('#syncUrl').value.trim(), token: $('#syncToken').value.trim() });
-$('#syncUrl').addEventListener('change', persistSync);
-$('#syncToken').addEventListener('change', persistSync);
-$('#syncNow').onclick = () => { persistSync(); syncNow(); };
+$('#syncNow').onclick = () => syncNow();
+$('#logoutBtn').onclick = () => {
+  if (!confirm('Wylogować się i usunąć zapisany plan z tego urządzenia?')) return;
+  localStorage.removeItem(AUTH_KEY);
+  events = []; meta = {}; save(STORE_KEY, events); save(META_KEY, meta); closeSheets(); render();
+};
 $('#clearData').onclick = () => {
   if (!confirm('Usunąć zapisany plan z tego urządzenia?')) return;
   events = []; meta = {}; save(STORE_KEY, events); save(META_KEY, meta); closeSheets(); render();
@@ -321,16 +390,12 @@ swipe($('#main'), () => { selected = addDays(selected, 1); render(); }, () => { 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   render();
-  const s = load(SYNC_KEY, {});
-  if (s.url && (!meta.lastSync || Date.now() - meta.lastSync > 6 * 3600e3)) syncNow({ silent: true });
+  autoRefresh();
 });
 
 render();
-{
-  const s = load(SYNC_KEY, {});
-  if (s.url && (!meta.lastSync || Date.now() - meta.lastSync > 6 * 3600e3)) syncNow({ silent: true });
-}
-setInterval(render, 60000);
+autoRefresh();
+setInterval(() => { if (!document.activeElement?.matches('input')) render(); }, 60000);
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));

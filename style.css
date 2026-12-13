@@ -158,3 +158,13 @@ button.row:active, a.row:active { background: var(--bg3); }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.login { margin: 8px 0 12px; text-align: left; }
+.login .group { background: var(--bg); margin-bottom: 14px; }
+@media (prefers-color-scheme: dark) { .login .group { background: #2c2c2e; } }
+.login .row-label { width: 64px; }
+.login .input-row input { text-align: left; }
+.btn-filled:disabled { opacity: .5; }
+.fine { font-size: 13px; color: var(--label2); margin: 0 4px 4px !important; }
+.updated { text-align: center; font-size: 13px; color: var(--label2); padding: 14px 0 0; }
+.group.spaced { margin-top: 28px; }

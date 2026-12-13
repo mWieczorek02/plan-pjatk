@@ -2,38 +2,43 @@ const BASE = 'https://planzajec.pjwstk.edu.pl';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 const P = 'ctl00$ContentPlaceHolder1$';
 
+const DEFAULT_ORIGINS = ['https://mwieczorek02.github.io', 'http://localhost:8000'];
+
+class LoginError extends Error {}
+
 export default {
   async fetch(request, env) {
+    const origins = env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',').map(o => o.trim()) : DEFAULT_ORIGINS;
+    const origin = request.headers.get('Origin') || '';
     const cors = {
-      'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*',
-      'Access-Control-Allow-Headers': 'Authorization',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Origin': origins.includes(origin) ? origin : origins[0],
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      'Access-Control-Max-Age': '86400',
       'Vary': 'Origin',
     };
+    const reply = (body, status = 200, type = 'text/plain; charset=utf-8') =>
+      new Response(body, { status, headers: { ...cors, 'Content-Type': type, 'Cache-Control': 'no-store' } });
+
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: cors });
+    if (request.method !== 'POST') return reply('Method not allowed', 405);
+    if (origin && !origins.includes(origin)) return reply('Forbidden', 403);
 
-    const auth = request.headers.get('Authorization') || '';
-    const given = auth.replace(/^Bearer\s+/i, '');
-    if (!env.ACCESS_TOKEN || !safeEqual(given, env.ACCESS_TOKEN)) {
-      return new Response('Unauthorized', { status: 401, headers: cors });
-    }
-    if (!env.PJATK_LOGIN || !env.PJATK_PASSWORD) {
-      return new Response('Brak sekretów PJATK_LOGIN / PJATK_PASSWORD', { status: 500, headers: cors });
-    }
+    let body;
+    try { body = await request.json(); } catch { return reply('Nieprawidłowe zapytanie', 400); }
+    const login = typeof body.login === 'string' ? body.login.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!login || !password || login.length > 100 || password.length > 200) return reply('Podaj login i hasło', 400);
 
-    const url = new URL(request.url);
     const today = new Date();
-    const from = parseDay(url.searchParams.get('from')) || addDays(today, -14);
-    const to = parseDay(url.searchParams.get('to')) || addDays(today, 180);
+    const from = parseDay(body.from) || addDays(today, -30);
+    const to = parseDay(body.to) || addDays(today, 180);
 
     try {
-      const ics = await fetchSchedule(env.PJATK_LOGIN, env.PJATK_PASSWORD, from, to);
-      return new Response(ics, {
-        headers: { ...cors, 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'no-store' },
-      });
+      return reply(await fetchSchedule(login, password, from, to), 200, 'text/calendar; charset=utf-8');
     } catch (err) {
-      return new Response(`Błąd pobierania planu: ${err.message}`, { status: 502, headers: cors });
+      if (err instanceof LoginError) return reply('Nieprawidłowy login lub hasło', 401);
+      return reply(`Nie udało się pobrać planu: ${err.message}`, 502);
     }
   },
 };
@@ -65,12 +70,12 @@ async function fetchSchedule(login, password, from, to) {
     [`${P}Login1$Password`]: password,
     [`${P}Login1$LoginButton`]: 'Zaloguj',
   }));
-  if (loginRes.status !== 302) throw new Error('logowanie nieudane (sprawdź login i hasło)');
+  if (loginRes.status !== 302) throw new LoginError();
   await loginRes.arrayBuffer();
 
   const planRes = await req('/TwojPlan.aspx');
   const planPage = await planRes.text();
-  if (/Logowanie\.aspx/i.test(planRes.headers.get('location') || '')) throw new Error('sesja wygasła');
+  if (/Logowanie\.aspx/i.test(planRes.headers.get('location') || '')) throw new LoginError();
 
   const pick = 'DedykowanyPlanStudenta$';
   const idp = 'ctl00_ContentPlaceHolder1_DedykowanyPlanStudenta_';
@@ -110,9 +115,3 @@ const clientState = d => {
 };
 const addDays = (d, n) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + n));
 const parseDay = s => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T00:00:00Z`) : null);
-function safeEqual(a, b) {
-  if (a.length !== b.length) return false;
-  let r = 0;
-  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return r === 0;
-}

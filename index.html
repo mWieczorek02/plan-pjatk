@@ -41,15 +41,17 @@
   <template id="emptyTpl">
     <section class="onboarding">
       <img class="ob-icon" src="icons/icon-192.png" alt="" width="72" height="72">
-      <h2>Witaj w Planie PJATK</h2>
-      <p>Wczytaj swój plan zajęć, żeby zobaczyć go tutaj.</p>
-      <ol class="steps">
-        <li>Otwórz <a href="https://planzajec.pjwstk.edu.pl/TwojPlan.aspx" target="_blank" rel="noopener">Twój plan</a> i zaloguj się.</li>
-        <li>Na dole strony wybierz zakres (np. „Aktualny semestr”) i kliknij <b>Eksportuj do iCalendar</b>.</li>
-        <li>Wróć tutaj i wybierz pobrany plik <code>.ics</code>.</li>
-      </ol>
-      <button class="btn-filled" type="button" data-action="import">Wybierz plik .ics</button>
-      <button class="btn-plain" type="button" data-action="settings">Mam własny serwer synchronizacji</button>
+      <h2>Plan PJATK</h2>
+      <p>Zaloguj się tymi samymi danymi co na planzajec.pjwstk.edu.pl</p>
+      <form class="login" id="loginForm" autocomplete="on">
+        <div class="group">
+          <label class="row input-row"><span class="row-label">Login</span><input name="username" id="loginUser" type="text" placeholder="s12345" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+          <label class="row input-row"><span class="row-label">Hasło</span><input name="password" id="loginPass" type="password" placeholder="Wymagane" autocomplete="current-password" required></label>
+        </div>
+        <button class="btn-filled" type="submit" id="loginBtn">Zaloguj</button>
+      </form>
+      <p class="fine">Dane logowania zostają na tym urządzeniu. Serwer tylko przekazuje je do PJATK, żeby pobrać plan, i niczego nie zapisuje.</p>
+      <button class="btn-plain" type="button" data-action="import">Wolę wczytać plik .ics</button>
     </section>
   </template>
 
@@ -62,23 +64,25 @@
       <button class="nav-btn bold" id="sheetDone" type="button">Gotowe</button>
     </div>
     <div class="sheet-body">
+      <div class="group-label">Konto PJATK</div>
+      <div class="group" id="accountIn">
+        <div class="row"><span class="row-label">Zalogowano jako</span><span class="row-value" id="accountName"></span></div>
+        <button class="row" type="button" id="syncNow"><span class="row-label tint">Odśwież plan</span><span class="row-value" id="syncState"></span></button>
+        <button class="row" type="button" id="logoutBtn"><span class="row-label destructive">Wyloguj</span></button>
+      </div>
+      <div class="group" id="accountOut">
+        <button class="row" type="button" data-action="login"><span class="row-label tint">Zaloguj się</span><span class="chev">›</span></button>
+      </div>
+
       <div class="group-label">Plan zajęć</div>
       <div class="group">
-        <button class="row" type="button" data-action="import"><span class="row-label tint">Wczytaj plik .ics</span><span class="chev">›</span></button>
-        <a class="row" href="https://planzajec.pjwstk.edu.pl/TwojPlan.aspx" target="_blank" rel="noopener"><span class="row-label tint">Otwórz Twój plan na PJATK</span><span class="chev">↗</span></a>
         <div class="row"><span class="row-label">Zajęć w pamięci</span><span class="row-value" id="statCount">0</span></div>
         <div class="row"><span class="row-label">Ostatnia aktualizacja</span><span class="row-value" id="statUpdated">—</span></div>
+        <button class="row" type="button" data-action="import"><span class="row-label tint">Wczytaj plik .ics</span><span class="chev">›</span></button>
+        <a class="row" href="https://planzajec.pjwstk.edu.pl/TwojPlan.aspx" target="_blank" rel="noopener"><span class="row-label tint">Otwórz plan na stronie PJATK</span><span class="chev">↗</span></a>
       </div>
 
-      <div class="group-label">Automatyczna synchronizacja</div>
-      <div class="group">
-        <label class="row input-row"><span class="row-label">Adres</span><input id="syncUrl" type="url" inputmode="url" placeholder="https://…workers.dev" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        <label class="row input-row"><span class="row-label">Klucz</span><input id="syncToken" type="password" placeholder="ACCESS_TOKEN" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        <button class="row" type="button" id="syncNow"><span class="row-label tint">Synchronizuj teraz</span><span class="row-value" id="syncState"></span></button>
-      </div>
-      <p class="group-footer">Opcjonalne. Wymaga Twojego własnego Cloudflare Workera (instrukcja w README). Login i hasło PJATK są tylko w sekretach Workera, nigdy w tej aplikacji.</p>
-
-      <div class="group">
+      <div class="group spaced">
         <button class="row" type="button" id="clearData"><span class="row-label destructive">Usuń zapisany plan</span></button>
       </div>
       <p class="group-footer">Dane są przechowywane tylko na tym urządzeniu.</p>

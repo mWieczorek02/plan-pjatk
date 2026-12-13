@@ -8,33 +8,30 @@ Prosta aplikacja PWA, która pokazuje Twój plan zajęć z [planzajec.pjwstk.edu
 
 ## Skąd aplikacja bierze plan
 
-Strona PJATK wymaga zalogowania i nie pozwala innym stronom pobierać danych (brak CORS), więc są dwa sposoby:
+Strona PJATK wymaga zalogowania i nie pozwala innym stronom pobierać danych (brak CORS), dlatego plan pobiera mały, bezstanowy serwer na Cloudflare Workers (`worker/`).
 
-### 1. Import pliku .ics (domyślny, bez podawania hasła nikomu)
+1. W aplikacji podajesz login i hasło do planzajec.pjwstk.edu.pl.
+2. Aplikacja wysyła je (HTTPS, `POST`) do Workera.
+3. Worker loguje się do PJATK, klika „Eksportuj do iCalendar” i zwraca plik `.ics`. Niczego nie zapisuje.
+4. Telefon trzyma dane logowania w `localStorage` i odświeża plan przy każdym otwarciu (najczęściej co 30 minut).
 
-1. Otwórz [Twój plan](https://planzajec.pjwstk.edu.pl/TwojPlan.aspx) i zaloguj się.
-2. Na dole strony wybierz zakres (np. „Aktualny semestr”) i kliknij **Eksportuj do iCalendar**.
-3. W aplikacji kliknij **Wybierz plik .ics** (albo Ustawienia → Wczytaj plik .ics).
+Alternatywnie można wczytać ręcznie wyeksportowany plik `.ics`.
 
-Kolejne importy podmieniają zajęcia w zakresie dat nowego pliku.
+### Bezpieczeństwo
 
-### 2. Automatyczna synchronizacja przez własny Cloudflare Worker (opcjonalnie)
+- Hasło przechodzi przez Workera, więc korzystający z aplikacji muszą ufać jego właścicielowi.
+- Hasło jest zapisane w przeglądarce na telefonie. „Wyloguj” usuwa je razem z planem.
+- Worker przyjmuje zapytania tylko z adresów z `ALLOWED_ORIGINS` (domyślnie GitHub Pages tego repo i `localhost:8000`).
 
-Worker (`worker/worker.js`) loguje się do planu zajęć Twoimi danymi i zwraca plik `.ics`. Login i hasło są zapisane **tylko jako sekrety w Twoim koncie Cloudflare** – aplikacja na telefonie zna jedynie adres Workera i losowy klucz dostępu.
+## Wdrożenie Workera
 
-1. Załóż darmowe konto na [dash.cloudflare.com](https://dash.cloudflare.com).
-2. **Workers & Pages → Create → Create Worker** → nazwij go np. `plan-pjatk` → **Deploy**.
-3. **Edit code**, wklej zawartość `worker/worker.js`, **Deploy**.
-4. **Settings → Variables and Secrets → Add** (typ *Secret*):
-   - `PJATK_LOGIN` – login do planu zajęć,
-   - `PJATK_PASSWORD` – hasło,
-   - `ACCESS_TOKEN` – długi losowy ciąg (np. z menedżera haseł).
-   - opcjonalnie zmienna `ALLOWED_ORIGIN` = adres aplikacji (np. `https://mwieczorek02.github.io`).
-5. W aplikacji: Ustawienia → Automatyczna synchronizacja → wpisz adres Workera (`https://plan-pjatk.<konto>.workers.dev`) i klucz → **Synchronizuj teraz**.
+```sh
+cd worker
+npx wrangler login
+npx wrangler deploy
+```
 
-Aplikacja synchronizuje się sama przy otwarciu, jeśli od ostatniej synchronizacji minęło 6 godzin.
-
-**Uwaga o bezpieczeństwie:** hasło PJATK leży w sekretach Workera i jest wysyłane tylko do `planzajec.pjwstk.edu.pl`. Kto zna adres Workera *i* klucz, może pobrać Twój plan (ale nie hasło). Klucz możesz w każdej chwili zmienić w Cloudflare.
+Adres Workera wpisz w stałej `API_URL` w `app.js`.
 
 ## Uruchomienie lokalne
 
