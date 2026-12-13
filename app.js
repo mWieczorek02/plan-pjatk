@@ -1,6 +1,5 @@
 'use strict';
 
-/* ===================== Stan i przechowywanie ===================== */
 const STORE_KEY = 'pjatk.events.v1';
 const META_KEY = 'pjatk.meta.v1';
 const SYNC_KEY = 'pjatk.sync.v1';
@@ -13,7 +12,6 @@ let events = load(STORE_KEY, []).map(e => ({ ...e, start: new Date(e.start), end
 let meta = load(META_KEY, {});
 let selected = startOfDay(new Date());
 
-/* ===================== Daty ===================== */
 function startOfDay(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
 function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
 function startOfWeek(d) { const x = startOfDay(d); const wd = (x.getDay() + 6) % 7; return addDays(x, -wd); }
@@ -21,14 +19,12 @@ function sameDay(a, b) { return a.getFullYear() === b.getFullYear() && a.getMont
 const dayKey = d => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 const fmtTime = d => d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
 
-/** Przesunięcie strefy Europe/Warsaw (w minutach) dla danej chwili. */
 function tzOffset(date, tz = TZ) {
   const p = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
     .formatToParts(date).reduce((a, x) => (a[x.type] = x.value, a), {});
   const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
   return Math.round((asUtc - date.getTime()) / 60000);
 }
-/** Czas "ścienny" w strefie tz → Date. */
 function zonedToDate(y, mo, d, h, mi, s, tz = TZ) {
   const guess = Date.UTC(y, mo - 1, d, h, mi, s);
   let off = tzOffset(new Date(guess), tz);
@@ -37,17 +33,12 @@ function zonedToDate(y, mo, d, h, mi, s, tz = TZ) {
   if (off2 !== off) ts = guess - off2 * 60000;
   return new Date(ts);
 }
-/**
- * Eksport PJATK ma błędne przesunięcie w dni zmiany czasu (DST).
- * Ta sama poprawka co w bibixx/pjatk-ical-sync: różnica offsetu dnia poprzedniego i bieżącego.
- */
 function dstFix(date) {
   const noon = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 12));
   const prev = new Date(noon.getTime() - 86400000);
   return tzOffset(prev) - tzOffset(noon);
 }
 
-/* ===================== Parser iCalendar ===================== */
 function unescapeIcs(v) { return v.replace(/\\n/gi, '\n').replace(/\\([,;\\])/g, '$1'); }
 
 function parseIcsDate(value, params) {
@@ -58,7 +49,7 @@ function parseIcsDate(value, params) {
   let tz = TZ;
   if (params.TZID) {
     const cand = params.TZID.replace(/^"|"$/g, '');
-    try { new Intl.DateTimeFormat('en', { timeZone: cand }); tz = cand; } catch { /* np. nazwy Windows: zostaw Warszawę */ }
+    try { new Intl.DateTimeFormat('en', { timeZone: cand }); tz = cand; } catch { }
   }
   return { date: zonedToDate(+y, +mo, +d, +h, +mi, +s, tz), utc: false };
 }
@@ -93,7 +84,6 @@ const KINDS = [
   { re: /internet|online|e-?learning/i, label: 'Online', color: 'var(--indigo)' },
 ];
 
-/** "WSI wykład s. A/1" albo "Egzamin Nazwa przedmiotu  Prowadzący s.B/217 egzamin s. B/217" */
 function parseSummary(summary = '', location = '') {
   const s = summary.replace(/\s+/g, ' ').trim();
   let title = s, kindText = '', room = location.trim();
@@ -127,7 +117,6 @@ function toEvent(raw) {
   };
 }
 
-/** Łączenie: nowe wydarzenia zastępują stare w zakresie dat importu. */
 function mergeEvents(incoming, source) {
   if (!incoming.length) return 0;
   const min = Math.min(...incoming.map(e => startOfDay(e.start).getTime()));
@@ -140,7 +129,6 @@ function mergeEvents(incoming, source) {
   return incoming.length;
 }
 
-/* ===================== Render ===================== */
 const $ = s => document.querySelector(s);
 const el = (tag, cls, html) => { const n = document.createElement(tag); if (cls) n.className = cls; if (html != null) n.innerHTML = html; return n; };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -214,7 +202,6 @@ function render() {
   });
 }
 
-/* ===================== Arkusze ===================== */
 function openSheet(id) {
   $('#sheetBackdrop').hidden = false; $(id).hidden = false;
   if (id === '#sheet') fillSettings();
@@ -246,14 +233,12 @@ function openDetail(e) {
   openSheet('#detail');
 }
 
-/* ===================== Toast ===================== */
 let toastTimer;
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
-/* ===================== Import / synchronizacja ===================== */
 async function importText(text, source) {
   if (!/BEGIN:VCALENDAR/.test(text)) throw new Error('To nie wygląda na plik iCalendar (.ics).');
   const parsed = parseIcs(text);
@@ -283,7 +268,6 @@ async function syncNow({ silent = false } = {}) {
   }
 }
 
-/* ===================== Zdarzenia UI ===================== */
 document.addEventListener('click', ev => {
   const a = ev.target.closest('[data-action]');
   if (!a) return;
@@ -321,7 +305,6 @@ $('#clearData').onclick = () => {
   events = []; meta = {}; save(STORE_KEY, events); save(META_KEY, meta); closeSheets(); render();
 };
 
-// Przesuwanie palcem: tydzień (pasek) lub dzień (lista)
 function swipe(node, onLeft, onRight) {
   let x0 = null, y0 = null;
   node.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
@@ -335,7 +318,6 @@ function swipe(node, onLeft, onRight) {
 swipe($('#week'), () => { selected = addDays(selected, 7); render(); }, () => { selected = addDays(selected, -7); render(); });
 swipe($('#main'), () => { selected = addDays(selected, 1); render(); }, () => { selected = addDays(selected, -1); render(); });
 
-// Odśwież przy powrocie do aplikacji (np. nowy dzień) i auto-sync co 6 h
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   render();
@@ -343,7 +325,6 @@ document.addEventListener('visibilitychange', () => {
   if (s.url && (!meta.lastSync || Date.now() - meta.lastSync > 6 * 3600e3)) syncNow({ silent: true });
 });
 
-/* ===================== Start ===================== */
 render();
 {
   const s = load(SYNC_KEY, {});
@@ -355,5 +336,3 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
 
-// Eksport dla testów
-if (typeof window !== 'undefined') window.__pjatk = { parseIcs, parseSummary, dstFix, zonedToDate };

@@ -1,16 +1,3 @@
-/**
- * Cloudflare Worker: loguje się do planzajec.pjwstk.edu.pl Twoimi danymi
- * (trzymanymi jako sekrety Workera) i zwraca Twój plan jako plik iCalendar.
- *
- * Sekrety (Settings → Variables and Secrets → typ "Secret"):
- *   PJATK_LOGIN     – login do planu zajęć (np. s12345)
- *   PJATK_PASSWORD  – hasło
- *   ACCESS_TOKEN    – dowolny długi losowy ciąg; ten sam wpisujesz w aplikacji jako "Klucz"
- * Opcjonalna zmienna:
- *   ALLOWED_ORIGIN  – adres aplikacji, np. https://twojlogin.github.io (domyślnie *)
- *
- * Opcjonalne parametry zapytania: ?from=2026-10-01&to=2027-02-28
- */
 const BASE = 'https://planzajec.pjwstk.edu.pl';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 const P = 'ctl00$ContentPlaceHolder1$';
@@ -71,7 +58,6 @@ async function fetchSchedule(login, password, from, to) {
     body: new URLSearchParams(body).toString(),
   });
 
-  // 1. Logowanie
   const loginPage = await (await req('/Logowanie.aspx')).text();
   const loginRes = await req('/Logowanie.aspx', form({
     ...aspTokens(loginPage),
@@ -82,12 +68,10 @@ async function fetchSchedule(login, password, from, to) {
   if (loginRes.status !== 302) throw new Error('logowanie nieudane (sprawdź login i hasło)');
   await loginRes.arrayBuffer();
 
-  // 2. Strona planu → świeże tokeny ViewState
   const planRes = await req('/TwojPlan.aspx');
   const planPage = await planRes.text();
   if (/Logowanie\.aspx/i.test(planRes.headers.get('location') || '')) throw new Error('sesja wygasła');
 
-  // 3. Eksport do iCalendar dla zakresu dat
   const pick = 'DedykowanyPlanStudenta$';
   const idp = 'ctl00_ContentPlaceHolder1_DedykowanyPlanStudenta_';
   let res = await req('/TwojPlan.aspx', form({
@@ -98,7 +82,6 @@ async function fetchSchedule(login, password, from, to) {
     [`${idp}DateRangeToRadDatePicker_dateInput_ClientState`]: clientState(to),
     [`${P}${pick}CalendarICalExportButton`]: 'Eksportuj do iCalendar',
   }));
-  // Serwer może odpowiedzieć plikiem albo przekierowaniem (np. na TwojICal.aspx)
   for (let i = 0; i < 3 && res.status >= 300 && res.status < 400; i++) {
     const loc = res.headers.get('location');
     await res.arrayBuffer();

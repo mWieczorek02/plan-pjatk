@@ -1,7 +1,6 @@
-/* iOS-inspirowany design system: kolory systemowe Apple HIG, tryb jasny/ciemny */
 :root {
-  --bg: #f2f2f7;            /* systemGroupedBackground */
-  --bg2: #ffffff;           /* secondarySystemGroupedBackground */
+  --bg: #f2f2f7;
+  --bg2: #ffffff;
   --bg3: #e5e5ea;
   --label: #000000;
   --label2: rgba(60, 60, 67, 0.6);
@@ -52,7 +51,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 a { color: var(--tint); text-decoration: none; }
 [hidden] { display: none !important; }
 
-/* Pasek nawigacji z materiałem "blur" */
 .nav {
   position: sticky; top: 0; z-index: 10;
   background: var(--bar);
@@ -67,7 +65,6 @@ a { color: var(--tint); text-decoration: none; }
 .nav-btn.bold { font-weight: 600; justify-self: end; }
 .nav-btn:active { opacity: .4; }
 
-/* Pasek tygodnia */
 .week { display: flex; align-items: center; padding: 2px 4px 10px; }
 .week-arrow { width: 28px; height: 44px; color: var(--tint); font-size: 28px; line-height: 1; flex: none; }
 .week-arrow:active { opacity: .4; }
@@ -81,7 +78,6 @@ a { color: var(--tint); text-decoration: none; }
 .wd.selected .wd-num { background: var(--label); color: var(--bg); font-weight: 600; }
 .wd.selected.today .wd-num { background: var(--red); color: #fff; }
 
-/* Treść */
 main { max-width: 720px; margin: 0 auto; padding: 0 max(16px, env(safe-area-inset-left)) 32px max(16px, env(safe-area-inset-right)); }
 .large-title { font-size: 34px; line-height: 41px; font-weight: 700; letter-spacing: .01em; margin: 14px 4px 12px; }
 .large-title::first-letter { text-transform: uppercase; }
@@ -110,7 +106,6 @@ main { max-width: 720px; margin: 0 auto; padding: 0 max(16px, env(safe-area-inse
 .free .big { font-size: 44px; margin-bottom: 8px; }
 .free p { margin: 4px 0; }
 
-/* Onboarding */
 .onboarding { background: var(--bg2); border-radius: 16px; padding: 28px 20px 20px; text-align: center; box-shadow: var(--shadow); margin-top: 8px; }
 .ob-icon { width: 72px; height: 72px; border-radius: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
 .onboarding h2 { font-size: 22px; margin: 8px 0 4px; }
@@ -121,7 +116,6 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .9em; 
 .btn-filled:active { opacity: .7; }
 .btn-plain { width: 100%; height: 44px; color: var(--tint); margin-top: 6px; }
 
-/* Arkusze (sheet) */
 .sheet-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 20; animation: fade .25s ease; }
 .sheet {
   position: fixed; z-index: 21; left: 0; right: 0; bottom: 0; max-height: calc(100dvh - 40px - env(safe-area-inset-top));
@@ -136,7 +130,6 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .9em; 
 @keyframes up { from { transform: translateY(100%); } to { transform: none; } }
 @keyframes fade { from { opacity: 0; } }
 
-/* Grouped list (UITableView inset grouped) */
 .group-label { font-size: 13px; text-transform: uppercase; color: var(--label2); padding: 18px 16px 6px; }
 .group { background: var(--bg2); border-radius: 10px; overflow: hidden; }
 .group-footer { font-size: 13px; color: var(--label2); padding: 6px 16px 0; margin: 0 0 8px; }
@@ -156,7 +149,6 @@ button.row:active, a.row:active { background: var(--bg3); }
 .detail-head p { margin: 0; color: var(--label2); }
 .detail-raw { white-space: pre-wrap; font-size: 15px; }
 
-/* Toast */
 .toast {
   position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px);
   background: var(--bg2); color: var(--label); padding: 12px 18px; border-radius: 14px; font-size: 15px; font-weight: 500;
