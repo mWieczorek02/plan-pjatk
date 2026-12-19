@@ -113,13 +113,14 @@ async function signIn(login, password) {
   ({ res, url } = await follow(req, res, actionUrl));
   const page = await res.text();
 
-  const post = /<form[^>]+action=["']([^"']*signin-oidc[^"']*)["']/i.exec(page);
-  if (!post) {
+  const post = /<form[^>]+action=["'](https?:\/\/[^"'?]+\/signin-oidc)["']/i.exec(page);
+  const fields = hiddenInputs(page);
+  if (!post || !(fields.id_token || fields.code)) {
     if (/errorText|passwordInput/i.test(page)) throw new LoginError('Nieprawidłowy login lub hasło');
     throw new LoginError('Konto wymaga dodatkowego potwierdzenia logowania, którego aplikacja nie obsługuje');
   }
   const signinUrl = new URL(decode(post[1]), url).toString();
-  res = await req(signinUrl, formBody(hiddenInputs(page)));
+  res = await req(signinUrl, formBody(fields));
   ({ res } = await follow(req, res, signinUrl));
   await res.arrayBuffer();
   return req;
