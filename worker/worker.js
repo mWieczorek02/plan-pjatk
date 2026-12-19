@@ -71,7 +71,7 @@ async function follow(req, res, url, limit = 8) {
   while (res.status >= 300 && res.status < 400 && limit-- > 0) {
     const loc = res.headers.get('location');
     await res.arrayBuffer();
-    url = new URL(loc, url).toString();
+    url = new URL(decode(loc), url).toString();
     res = await req(url);
   }
   return { res, url };
@@ -99,10 +99,10 @@ function hiddenInputs(html) {
 async function signIn(login, password) {
   const req = createClient();
   const userName = /[@\\]/.test(login) ? login : `${login}@pjwstk.edu.pl`;
-  const start = `${GAKKO}/attendance/my-student-schedule`;
+  const start = `${GAKKO}/`;
 
   let { res, url } = await follow(req, await req(start), start);
-  if (!new URL(url).host.startsWith('adfs.')) throw new Error('nie znaleziono strony logowania');
+  if (!new URL(url).host.startsWith('adfs.')) throw new Error(`nie znaleziono strony logowania (HTTP ${res.status} z ${new URL(url).host}${new URL(url).pathname})`);
   const loginPage = await res.text();
   const action = /<form[^>]+id=["']loginForm["'][^>]*action=["']([^"']+)["']/i.exec(loginPage)
     || /<form[^>]+action=["']([^"']+)["'][^>]*id=["']loginForm["']/i.exec(loginPage);
