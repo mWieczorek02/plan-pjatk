@@ -1,7 +1,5 @@
-const BASE = 'https://planzajec.pjwstk.edu.pl';
+const GAKKO = 'https://gakko.pjwstk.edu.pl';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
-const P = 'ctl00$ContentPlaceHolder1$';
-
 const DEFAULT_ORIGINS = ['https://mwieczorek02.github.io', 'http://localhost:8000'];
 
 class LoginError extends Error {}
@@ -28,90 +26,155 @@ export default {
     try { body = await request.json(); } catch { return reply('Nieprawidłowe zapytanie', 400); }
     const login = typeof body.login === 'string' ? body.login.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
-    if (!login || !password || login.length > 100 || password.length > 200) return reply('Podaj login i hasło', 400);
+    if (!login || !password || login.length > 100 || password.length > 128) return reply('Podaj login i hasło', 400);
 
     const today = new Date();
-    const from = parseDay(body.from) || addDays(today, -30);
-    const to = parseDay(body.to) || addDays(today, 180);
+    const from = mondayOf(parseDay(body.from) || addDays(today, -14));
+    const to = parseDay(body.to) || addDays(today, 150);
 
     try {
-      return reply(await fetchSchedule(login, password, from, to), 200, 'text/calendar; charset=utf-8');
+      const req = await signIn(login, password);
+      const entries = await fetchWeeks(req, from, to);
+      return reply(toIcs(entries), 200, 'text/calendar; charset=utf-8');
     } catch (err) {
-      if (err instanceof LoginError) return reply('Nieprawidłowy login lub hasło', 401);
+      if (err instanceof LoginError) return reply(err.message || 'Nieprawidłowy login lub hasło', 401);
       return reply(`Nie udało się pobrać planu: ${err.message}`, 502);
     }
   },
 };
 
-async function fetchSchedule(login, password, from, to) {
-  const jar = new Map();
-  const req = async (path, init = {}) => {
+function createClient() {
+  const jars = new Map();
+  const jarFor = host => jars.get(host) || jars.set(host, new Map()).get(host);
+  return async function req(url, init = {}) {
+    const u = new URL(url);
+    const jar = jarFor(u.host);
     const headers = new Headers(init.headers);
     headers.set('User-Agent', UA);
+    headers.set('Accept-Language', 'pl-PL,pl;q=0.9');
     if (jar.size) headers.set('Cookie', [...jar].map(([k, v]) => `${k}=${v}`).join('; '));
-    const res = await fetch(path.startsWith('http') ? path : BASE + path, { ...init, headers, redirect: 'manual' });
+    const res = await fetch(u.toString(), { ...init, headers, redirect: 'manual' });
     for (const c of res.headers.getSetCookie?.() || []) {
       const [pair] = c.split(';');
       const i = pair.indexOf('=');
-      if (i > 0) jar.set(pair.slice(0, i).trim(), pair.slice(i + 1).trim());
+      if (i <= 0) continue;
+      const name = pair.slice(0, i).trim();
+      const value = pair.slice(i + 1).trim();
+      if (!value || /expires=thu, 01[- ]jan[- ]1970/i.test(c)) jar.delete(name);
+      else jar.set(name, value);
     }
     return res;
   };
-  const form = body => ({
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams(body).toString(),
-  });
+}
 
-  const loginPage = await (await req('/Logowanie.aspx')).text();
-  const loginRes = await req('/Logowanie.aspx', form({
-    ...aspTokens(loginPage),
-    [`${P}Login1$UserName`]: login,
-    [`${P}Login1$Password`]: password,
-    [`${P}Login1$LoginButton`]: 'Zaloguj',
-  }));
-  if (loginRes.status !== 302) throw new LoginError();
-  await loginRes.arrayBuffer();
-
-  const planRes = await req('/TwojPlan.aspx');
-  const planPage = await planRes.text();
-  if (/Logowanie\.aspx/i.test(planRes.headers.get('location') || '')) throw new LoginError();
-
-  const pick = 'DedykowanyPlanStudenta$';
-  const idp = 'ctl00_ContentPlaceHolder1_DedykowanyPlanStudenta_';
-  let res = await req('/TwojPlan.aspx', form({
-    ...aspTokens(planPage),
-    [`${P}${pick}DateRangeFromRadDatePicker$dateInput`]: plDate(from),
-    [`${idp}DateRangeFromRadDatePicker_dateInput_ClientState`]: clientState(from),
-    [`${P}${pick}DateRangeToRadDatePicker$dateInput`]: plDate(to),
-    [`${idp}DateRangeToRadDatePicker_dateInput_ClientState`]: clientState(to),
-    [`${P}${pick}CalendarICalExportButton`]: 'Eksportuj do iCalendar',
-  }));
-  for (let i = 0; i < 3 && res.status >= 300 && res.status < 400; i++) {
+async function follow(req, res, url, limit = 8) {
+  while (res.status >= 300 && res.status < 400 && limit-- > 0) {
     const loc = res.headers.get('location');
     await res.arrayBuffer();
-    res = await req(new URL(loc, BASE + '/').toString());
+    url = new URL(loc, url).toString();
+    res = await req(url);
   }
-  const text = await res.text();
-  if (!text.includes('BEGIN:VCALENDAR')) throw new Error(`nie otrzymano pliku iCalendar (HTTP ${res.status})`);
-  return text;
+  return { res, url };
 }
 
-function aspTokens(html) {
-  const get = name => {
-    const m = new RegExp(`id="${name}"[^>]*value="([^"]*)"`).exec(html) || new RegExp(`name="${name}"[^>]*value="([^"]*)"`).exec(html);
-    return m ? decodeEntities(m[1]) : undefined;
-  };
-  const t = { __VIEWSTATE: get('__VIEWSTATE'), __EVENTVALIDATION: get('__EVENTVALIDATION'), __VIEWSTATEGENERATOR: get('__VIEWSTATEGENERATOR') };
-  if (!t.__VIEWSTATE) throw new Error('brak __VIEWSTATE na stronie');
-  return Object.fromEntries(Object.entries(t).filter(([, v]) => v !== undefined));
+const decode = s => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+const formBody = fields => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  body: new URLSearchParams(fields).toString(),
+});
+
+function hiddenInputs(html) {
+  const out = {};
+  for (const m of html.matchAll(/<input\b[^>]*>/gi)) {
+    const tag = m[0];
+    if (!/type=["']?hidden/i.test(tag)) continue;
+    const name = /name=["']([^"']+)["']/i.exec(tag);
+    const value = /value=["']([^"']*)["']/i.exec(tag);
+    if (name) out[decode(name[1])] = value ? decode(value[1]) : '';
+  }
+  return out;
 }
-const decodeEntities = s => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+
+async function signIn(login, password) {
+  const req = createClient();
+  const userName = /[@\\]/.test(login) ? login : `${login}@pjwstk.edu.pl`;
+  const start = `${GAKKO}/attendance/my-student-schedule`;
+
+  let { res, url } = await follow(req, await req(start), start);
+  if (!new URL(url).host.startsWith('adfs.')) throw new Error('nie znaleziono strony logowania');
+  const loginPage = await res.text();
+  const action = /<form[^>]+id=["']loginForm["'][^>]*action=["']([^"']+)["']/i.exec(loginPage)
+    || /<form[^>]+action=["']([^"']+)["'][^>]*id=["']loginForm["']/i.exec(loginPage);
+  if (!action) throw new Error('zmienił się formularz logowania');
+  const actionUrl = new URL(decode(action[1]), url).toString();
+
+  res = await req(actionUrl, formBody({ UserName: userName, Password: password, AuthMethod: 'FormsAuthentication' }));
+  ({ res, url } = await follow(req, res, actionUrl));
+  const page = await res.text();
+
+  const post = /<form[^>]+action=["']([^"']*signin-oidc[^"']*)["']/i.exec(page);
+  if (!post) {
+    if (/errorText|passwordInput/i.test(page)) throw new LoginError('Nieprawidłowy login lub hasło');
+    throw new LoginError('Konto wymaga dodatkowego potwierdzenia logowania, którego aplikacja nie obsługuje');
+  }
+  const signinUrl = new URL(decode(post[1]), url).toString();
+  res = await req(signinUrl, formBody(hiddenInputs(page)));
+  ({ res } = await follow(req, res, signinUrl));
+  await res.arrayBuffer();
+  return req;
+}
+
+async function fetchWeeks(req, from, to) {
+  const weeks = [];
+  for (let d = from; d <= to; d = addDays(d, 7)) weeks.push(ymd(d));
+  const entries = [];
+  for (let i = 0; i < weeks.length; i += 6) {
+    const batch = await Promise.all(weeks.slice(i, i + 6).map(async w => {
+      const res = await req(`${GAKKO}/apiv2/api/student-schedule/week?weekStartDate=${w}`, { headers: { Accept: 'application/json' } });
+      if (res.status === 401 || (res.status >= 300 && res.status < 400)) throw new LoginError('Nie udało się zalogować do Gakko');
+      if (!res.ok) throw new Error(`Gakko zwróciło ${res.status}`);
+      return res.json();
+    }));
+    for (const list of batch) entries.push(...list);
+  }
+  return entries;
+}
+
+const esc = s => String(s ?? '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
+const icsTime = (date, time) => `${date.slice(0, 10).replace(/-/g, '')}T${time.slice(0, 8).replace(/:/g, '')}`;
+const hex = n => Number(n).toString(16).padStart(2, '0');
+
+function toIcs(entries) {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//plan-pjatk//PL', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Plan PJATK'];
+  const seen = new Set();
+  for (const e of entries) {
+    const uid = `${e.scheduleEntryId}-${icsTime(e.date, e.startTime)}@plan-pjatk`;
+    if (seen.has(uid)) continue;
+    seen.add(uid);
+    const title = [e.subjectCode, e.subjectName].filter(Boolean).join(' - ') || (e.isReservation ? 'Rezerwacja' : 'Zajęcia');
+    const desc = [e.classType, e.groupName && `Grupa: ${e.groupName}`, e.building && `Budynek: ${e.building}`].filter(Boolean).join('\n');
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:${uid}`,
+      `DTSTAMP:${stamp}`,
+      `DTSTART;TZID=Europe/Warsaw:${icsTime(e.date, e.startTime)}`,
+      `DTEND;TZID=Europe/Warsaw:${icsTime(e.date, e.endTime)}`,
+      `SUMMARY:${esc(e.classType ? `${title} (${e.classType})` : title)}`,
+      `LOCATION:${esc(e.room || '')}`,
+      `DESCRIPTION:${esc(desc)}`,
+    );
+    if (e.groupName) lines.push(`X-PJATK-GROUP:${esc(e.groupName)}`);
+    if (e.backgroundRed != null) lines.push(`X-PJATK-COLOR:#${hex(e.backgroundRed)}${hex(e.backgroundGreen)}${hex(e.backgroundBlue)}`);
+    lines.push('END:VEVENT');
+  }
+  lines.push('END:VCALENDAR');
+  return lines.join('\r\n') + '\r\n';
+}
+
 const pad = n => String(n).padStart(2, '0');
-const plDate = d => `${pad(d.getUTCDate())}.${pad(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}`;
-const clientState = d => {
-  const v = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}-00-00-00`;
-  return JSON.stringify({ enabled: true, emptyMessage: '', validationText: v, valueAsString: v, minDateStr: '1980-01-01-00-00-00', maxDateStr: '2099-12-31-00-00-00', lastSetTextBoxValue: plDate(d) });
-};
+const ymd = d => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 const addDays = (d, n) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + n));
-const parseDay = s => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T00:00:00Z`) : null);
+const mondayOf = d => addDays(d, -((d.getUTCDay() + 6) % 7));
+const parseDay = s => (typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T00:00:00Z`) : null);

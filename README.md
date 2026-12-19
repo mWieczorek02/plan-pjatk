@@ -1,6 +1,6 @@
 # Plan PJATK
 
-Prosta aplikacja PWA, która pokazuje Twój plan zajęć z [planzajec.pjwstk.edu.pl/TwojPlan.aspx](https://planzajec.pjwstk.edu.pl/TwojPlan.aspx) jako kalendarz w stylu iOS, z automatycznym trybem ciemnym.
+Prosta aplikacja PWA, która pokazuje Twój plan zajęć z [Gakko](https://gakko.pjwstk.edu.pl/attendance/my-student-schedule) jako kalendarz w stylu iOS, z automatycznym trybem ciemnym.
 
 - Czysty HTML/CSS/JS, bez builda i zależności.
 - Działa offline (service worker), da się „dodać do ekranu początkowego” na iPhonie i Androidzie.
@@ -8,14 +8,14 @@ Prosta aplikacja PWA, która pokazuje Twój plan zajęć z [planzajec.pjwstk.edu
 
 ## Skąd aplikacja bierze plan
 
-Strona PJATK wymaga zalogowania i nie pozwala innym stronom pobierać danych (brak CORS), dlatego plan pobiera mały, bezstanowy serwer na Cloudflare Workers (`worker/`).
+Gakko wymaga zalogowania przez uczelniany ADFS i nie pozwala innym stronom pobierać danych (brak CORS), dlatego plan pobiera mały, bezstanowy serwer na Cloudflare Workers (`worker/`).
 
-1. W aplikacji podajesz login i hasło do planzajec.pjwstk.edu.pl.
+1. W aplikacji podajesz login i hasło do Gakko (np. `s12345`).
 2. Aplikacja wysyła je (HTTPS, `POST`) do Workera.
-3. Worker loguje się do PJATK, klika „Eksportuj do iCalendar” i zwraca plik `.ics`. Niczego nie zapisuje.
+3. Worker loguje się przez ADFS do Gakko, pobiera plan tydzień po tygodniu z `apiv2/api/student-schedule/week` (z nazwą grupy) i zwraca go jako `.ics`. Niczego nie zapisuje.
 4. Telefon trzyma dane logowania w `localStorage` i odświeża plan przy każdym otwarciu (najczęściej co 30 minut).
 
-Alternatywnie można wczytać ręcznie wyeksportowany plik `.ics`.
+Alternatywnie można wczytać plik `.ics` wyeksportowany z Gakko (Mój plan zajęć → eksport iCal).
 
 ### Bezpieczeństwo
 

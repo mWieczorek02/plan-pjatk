@@ -37,11 +37,6 @@ function zonedToDate(y, mo, d, h, mi, s, tz = TZ) {
   if (off2 !== off) ts = guess - off2 * 60000;
   return new Date(ts);
 }
-function dstFix(date) {
-  const noon = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 12));
-  const prev = new Date(noon.getTime() - 86400000);
-  return tzOffset(prev) - tzOffset(noon);
-}
 
 function unescapeIcs(v) { return v.replace(/\\n/gi, '\n').replace(/\\([,;\\])/g, '$1'); }
 
@@ -90,34 +85,39 @@ const KINDS = [
 
 function parseSummary(summary = '', location = '') {
   const s = summary.replace(/\s+/g, ' ').trim();
-  let title = s, kindText = '', room = location.trim();
-  const roomMatch = /^(.*)\bs\.\s*(\S.*?)\s*$/.exec(s);
-  if (/^egzamin\b/i.test(s)) {
+  let title = s, code = '', kindText = '', room = location.trim().replace(/^[A-Z]{1,2}, (?=\S)/, '');
+  const gakko = /^(?:(\S+) - )?(.+?)(?: \(([^()]+)\))?$/.exec(s);
+  const legacy = /^(.+?)\s+(\S+)\s+s\.\s*(.+)$/.exec(s);
+  if (/ - /.test(s) || /\([^()]+\)$/.test(s)) {
+    code = gakko[1] || '';
+    title = gakko[2];
+    kindText = gakko[3] || '';
+  } else if (/^egzamin\b/i.test(s)) {
     kindText = 'egzamin';
     title = s.replace(/^egzamin\s*/i, '').split(/\s+s\.\s*/)[0].trim();
-    if (!room && roomMatch) room = roomMatch[2];
-  } else {
-    const m = /^(.+?)\s+(\S+)\s+s\.\s*(.+)$/.exec(s);
-    if (m) { title = m[1]; kindText = m[2]; if (!room) room = m[3]; }
-    else if (roomMatch) { title = roomMatch[1].trim(); if (!room) room = roomMatch[2]; }
+    const r = /^(.*)\bs\.\s*(\S.*?)\s*$/.exec(s);
+    if (!room && r) room = r[2];
+  } else if (legacy) {
+    [, title, kindText] = legacy;
+    if (!room) room = legacy[3];
   }
   const kind = KINDS.find(k => k.re.test(kindText)) || KINDS.find(k => k.re.test(s));
-  return { title: title || s || 'Zajęcia', room, kind: kind ? kind.label : (kindText || ''), color: kind ? kind.color : 'var(--teal)' };
+  return { title: title || s || 'Zajęcia', code, room, kind: kind ? kind.label : (kindText || ''), color: kind ? kind.color : 'var(--teal)' };
 }
 
 function toEvent(raw) {
-  let start = raw.DTSTART.date;
-  let end = raw.DTEND ? raw.DTEND.date : new Date(start.getTime() + 90 * 60000);
-  if (raw.DTSTART.utc) {
-    const fix = dstFix(start);
-    if (fix) { start = new Date(start.getTime() + fix * 60000); end = new Date(end.getTime() + fix * 60000); }
-  }
+  const start = raw.DTSTART.date;
+  const end = raw.DTEND ? raw.DTEND.date : new Date(start.getTime() + 90 * 60000);
   const p = parseSummary(raw.SUMMARY, raw.LOCATION || '');
+  const description = raw.DESCRIPTION || '';
+  const group = raw['X-PJATK-GROUP'] || (/^Grupa: (.+)$/m.exec(description) || [])[1] || '';
+  const building = (/^Budynek: (.+)$/m.exec(description) || [])[1] || (/^([A-Z]{1,2}), /.exec(raw.LOCATION || '') || [])[1] || '';
   return {
     id: raw.UID || `${start.getTime()}|${raw.SUMMARY}`,
     start, end,
-    title: p.title, room: p.room, kind: p.kind, color: p.color,
-    summary: raw.SUMMARY || '', description: raw.DESCRIPTION || '',
+    title: p.title, code: p.code, room: p.room, kind: p.kind, color: p.color,
+    group, building,
+    summary: raw.SUMMARY || '', description,
   };
 }
 
@@ -213,7 +213,7 @@ function render() {
       <div class="ev-bar"></div>
       <div class="ev-body">
         <div class="ev-title">${esc(e.title)}</div>
-        <div class="ev-meta">${e.room ? `<span>📍 ${esc(e.room)}</span>` : ''}</div>
+        <div class="ev-meta">${e.room ? `<span>📍 ${esc(e.room)}</span>` : ''}${e.group ? `<span>👥 ${esc(e.group)}</span>` : ''}</div>
         ${e.kind ? `<span class="ev-tag">${esc(e.kind)}</span>` : ''}
       </div>`;
     b.onclick = () => openDetail(e);
@@ -240,18 +240,21 @@ function fillSettings() {
 
 function openDetail(e) {
   const dur = Math.round((e.end - e.start) / 60000);
+  const rows = [
+    ['Godziny', `${fmtTime(e.start)} – ${fmtTime(e.end)} (${dur} min)`],
+    ['Sala', e.room],
+    ['Budynek', e.building],
+    ['Grupa', e.group],
+    ['Kod', e.code],
+    ['Typ', e.kind],
+  ].filter(([, v]) => v);
   $('#detailBody').innerHTML = `
     <div class="detail-head">
       ${e.kind ? `<span class="ev-tag" style="--c:${e.color}">${esc(e.kind)}</span>` : ''}
       <h3>${esc(e.title)}</h3>
       <p>${esc(e.start.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
     </div>
-    <div class="group">
-      <div class="row"><span class="row-label">Godziny</span><span class="row-value">${fmtTime(e.start)} – ${fmtTime(e.end)} (${dur} min)</span></div>
-      ${e.room ? `<div class="row"><span class="row-label">Sala</span><span class="row-value">${esc(e.room)}</span></div>` : ''}
-    </div>
-    <div class="group-label">Z planu PJATK</div>
-    <div class="group"><div class="row detail-raw">${esc([e.summary, e.description].filter(Boolean).join('\n\n'))}</div></div>`;
+    <div class="group">${rows.map(([k, v]) => `<div class="row"><span class="row-label">${k}</span><span class="row-value">${esc(v)}</span></div>`).join('')}</div>`;
   openSheet('#detail');
 }
 

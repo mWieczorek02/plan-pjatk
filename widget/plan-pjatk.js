@@ -37,11 +37,7 @@ function parseDate(value) {
   if (!m) return null;
   const [, y, mo, d, h = '0', mi = '0', s = '0', z] = m;
   const guess = Date.UTC(+y, +mo - 1, +d, +h, +mi, +s);
-  if (z) {
-    const noon = new Date(Date.UTC(+y, +mo - 1, +d, 12));
-    const fix = tzOffset(new Date(noon.getTime() - 86400000)) - tzOffset(noon);
-    return new Date(guess + fix * 60000);
-  }
+  if (z) return new Date(guess);
   const first = guess - tzOffset(new Date(guess)) * 60000;
   return new Date(guess - tzOffset(new Date(first)) * 60000);
 }
@@ -49,7 +45,10 @@ function parseDate(value) {
 function parseSummary(summary) {
   const s = summary.replace(/\s+/g, ' ').trim();
   let title = s, kind = '', room = '';
-  if (/^egzamin\b/i.test(s)) {
+  if (/ - /.test(s) || /\([^()]+\)$/.test(s)) {
+    const m = /^(?:(\S+) - )?(.+?)(?: \(([^()]+)\))?$/.exec(s);
+    title = m[2]; kind = m[3] || '';
+  } else if (/^egzamin\b/i.test(s)) {
     kind = 'egzamin';
     title = s.replace(/^egzamin\s*/i, '').split(/\s+s\.\s*/)[0].trim();
     const r = /^(.*)\bs\.\s*(\S.*?)\s*$/.exec(s);
@@ -78,14 +77,14 @@ function parseIcs(text) {
     const start = parseDate(e.DTSTART);
     const end = e.DTEND ? parseDate(e.DTEND) : new Date(start.getTime() + 90 * 60000);
     const p = parseSummary(e.SUMMARY || '');
-    return { start, end, ...p, room: e.LOCATION || p.room };
+    return { start, end, ...p, room: (e.LOCATION || '').replace(/^[A-Z]{1,2}, (?=\S)/, '') || p.room };
   }).filter(e => e.start).sort((a, b) => a.start - b.start);
 }
 
 async function askCredentials() {
   const a = new Alert();
   a.title = 'Plan PJATK';
-  a.message = 'Zaloguj się danymi z planzajec.pjwstk.edu.pl. Zostaną zapisane w pęku kluczy iPhone’a.';
+  a.message = 'Zaloguj się danymi do Gakko. Zostaną zapisane w pęku kluczy iPhone’a.';
   a.addTextField('Login', Keychain.contains(KEY_LOGIN) ? Keychain.get(KEY_LOGIN) : '');
   a.addSecureTextField('Hasło', '');
   a.addAction('Zapisz');
